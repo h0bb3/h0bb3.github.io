@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The project pages. The log makes its own sitemap (jekyll-sitemap): /log/sitemap.xml, named in robots.txt. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://h0bb3.github.io/corecad/</loc></url>
+  <url><loc>https://h0bb3.github.io/butterfly-garden/</loc></url>
+  <url><loc>https://h0bb3.github.io/butterfly-garden/meadow.html</loc></url>
+  <url><loc>https://h0bb3.github.io/noatun/</loc></url>
+  <url><loc>https://h0bb3.github.io/image-forge/</loc></url>
+</urlset>

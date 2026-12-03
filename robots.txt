@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://h0bb3.github.io/sitemap.xml
+Sitemap: https://h0bb3.github.io/log/sitemap.xml
