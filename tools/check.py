@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = 'https://h0bb3.github.io/'
@@ -93,8 +93,8 @@ def link_faults(url):
         faults.append(f'{url}: not https')
     if u.hostname not in LINK_HOSTS or port or u.username is not None:
         faults.append(f'{url}: not one of the public hosts {sorted(LINK_HOSTS)}')
-    if re.search(r'\s', url):
-        faults.append(f'{url!r}: has white space')
+    if re.search(r'[^!-~]', url):
+        faults.append(f'{url!r}: has white space or a letter that must be percent-encoded')
     if any(url.startswith(m) or url == m.rstrip('/') for m in MOVED):
         faults.append(f'{url}: has moved, link to the new address')
     return faults
@@ -271,10 +271,16 @@ def page_faults(url, status, final, body, headers):
         return [f'{url}: is {kind or "of no type"}, not a page']
     page, faults = Page(body.decode('utf-8', 'replace')), []
     for href in page.canonical():
-        if href != url and not (href.startswith('/') and SITE + href[1:] == url):
+        try:
+            same = urljoin(url, href) == url
+        except ValueError:
+            same = False
+        if not same:
             faults.append(f'{url}: its canonical address is {href!r}')
+    if any((a.get('http-equiv') or '').lower() == 'refresh' for a in page.all('meta')):
+        faults.append(f'{url}: a meta refresh sends the visitor on')
     header = ','.join(headers.get_all('X-Robots-Tag') or []).lower()
-    if page.robots() & {'noindex', 'none'} or re.search(r'\b(noindex|none)\b', header):
+    if page.robots() & {'noindex', 'none'} or re.search(r'(?<!max-image-preview:)\b(noindex|none)\b', re.sub(r'\s', '', header)):
         faults.append(f'{url}: noindex')
     return faults
 
