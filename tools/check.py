@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Check the root site: sitemap.xml, index.html, 404.html and robots.txt.
+
+  python3 tools/check.py          the files in this checkout
+  python3 tools/check.py --live   also the published site: the four files are the same as here,
+                                  and every address in the sitemap and on the 404 page answers 200
+
+Standard library only. Prints each fault and exits 1 if there is any.
+"""
+import argparse
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+SITE = 'https://h0bb3.github.io/'
+NS = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
+COUNTER = 'https://h0bb3.goatcounter.com/count'
+COUNT_JS = 'https://gc.zgo.at/count.js'
+FILES = ('sitemap.xml', 'index.html', '404.html', 'robots.txt')
+SITEMAPS = [SITE + 'sitemap.xml', SITE + 'log/sitemap.xml']
+
+# Every host the files may name. An allow list, so that a private host is caught without being named here.
+LINK_HOSTS = {'h0bb3.github.io', 'corecad.vibedit.app', 'dust.vibedit.app'}
+HOSTS = LINK_HOSTS | {'h0bb3.goatcounter.com', 'gc.zgo.at', 'www.w3.org', 'www.sitemaps.org'}
+# Unpublished, closed down or moved: see AGENTS.md.
+BANNED_WORDS = ('cliffwing', 'wingsuit', 'neonsyntax')
+MOVED = (SITE + 'corecad/',)
+
+
+class Page(HTMLParser):
+    """The tags of a page with their attributes, and the text of its scripts."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.tags, self.scripts, self._script = [], [], False
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+        if tag == 'script':
+            self._script = True
+            self.scripts.append('')
+
+    def handle_endtag(self, tag):
+        if tag == 'script':
+            self._script = False
+
+    def handle_data(self, data):
+        if self._script:
+            self.scripts[-1] += data
+
+    def all(self, tag):
+        return [a for t, a in self.tags if t == tag]
+
+    def hrefs(self):
+        return [a.get('href') for a in self.all('a')]
+
+
+def link_faults(url):
+    """What is wrong with an absolute address that a visitor or a search engine is sent to."""
+    try:
+        u = urlsplit(url)
+        port = u.port
+    except ValueError as e:
+        return [f'{url}: not a valid address ({e})']
+    faults = []
+    if u.scheme != 'https':
+        faults.append(f'{url}: not https')
+    if u.hostname not in LINK_HOSTS or port or u.username is not None:
+        faults.append(f'{url}: not one of the public hosts {sorted(LINK_HOSTS)}')
+    if re.search(r'\s', url):
+        faults.append(f'{url!r}: has white space')
+    if any(url.startswith(m.rstrip('/')) for m in MOVED):
+        faults.append(f'{url}: has moved, link to the new address')
+    return faults
+
+
+def check_sitemap(text):
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        return [f'not well-formed XML: {e}'], []
+    faults = []
+    if root.tag != NS + 'urlset':
+        faults.append(f'the root element is {root.tag}, not urlset')
+    locs = []
+    for url in root:
+        found = url.findall(NS + 'loc') if url.tag == NS + 'url' else []
+        if len(found) != 1 or not (found[0].text or '').strip():
+            faults.append(f'an entry ({url.tag}) is not a url with one loc')
+            continue
+        locs.append(found[0].text.strip())
+    if not locs:
+        faults.append('no addresses')
+    for loc in sorted({x for x in locs if locs.count(x) > 1}):
+        faults.append(f'{loc}: listed more than once')
+    for loc in locs:
+        if not loc.startswith(SITE):
+            faults.append(f'{loc}: not under {SITE}')
+        elif loc == SITE:
+            faults.append(f'{loc}: the root only redirects (noindex)')
+        faults += link_faults(loc)
+        if urlsplit(loc).query or urlsplit(loc).fragment:
+            faults.append(f'{loc}: has a query or a fragment')
+    return faults, locs
+
+
+def check_index(text):
+    page, faults = Page(text), []
+    refresh = [a.get('content', '') for a in page.all('meta') if (a.get('http-equiv') or '').lower() == 'refresh']
+    if refresh != ['0; url=/log/']:
+        faults.append(f'the meta refresh to /log/ is missing or changed: {refresh}')
+    canonical = [a.get('href') for a in page.all('link') if a.get('rel') == 'canonical']
+    if canonical != [SITE + 'log/']:
+        faults.append(f'canonical is {canonical}, not the log')
+    code = '\n'.join(page.scripts)
+    count, go = code.find(f"navigator.sendBeacon('{COUNTER}?p=%2F&"), code.find("location.replace('/log/'")
+    if count < 0:
+        faults.append('the GoatCounter beacon is missing or changed')
+    if go < 0:
+        faults.append('the script redirect to /log/ is missing or changed')
+    if 0 <= go < count:
+        faults.append('the redirect comes before the count')
+    if '/log/' not in page.hrefs():
+        faults.append('no plain link to /log/')
+    return faults
+
+
+def check_404(text):
+    page, faults = Page(text), []
+    if not any(a.get('name') == 'robots' and 'noindex' in (a.get('content') or '') for a in page.all('meta')):
+        faults.append('noindex is missing')
+    if not any('window.goatcounter' in s and "return '/404' + p" in s for s in page.scripts):
+        faults.append('window.goatcounter with the /404 path is missing or changed')
+    if not any(a.get('src') == COUNT_JS and a.get('data-goatcounter') == COUNTER for a in page.all('script')):
+        faults.append('the GoatCounter script tag is missing or changed')
+    links = []
+    for href in page.hrefs():
+        # the page is served at any depth, so a plain relative link would lead somewhere else
+        if not href or not re.match(r'/(?!/)|https://', href):
+            faults.append(f'href {href!r}: must start with / or https://')
+            continue
+        url = urljoin(SITE, href)
+        faults += link_faults(url)
+        links.append(url)
+    for url in sorted({x for x in links if links.count(x) > 1}):
+        faults.append(f'{url}: linked more than once')
+    if SITE + 'log/' not in links:
+        faults.append('no link to the log')
+    return faults, links
+
+
+def check_robots(text):
+    lines = [x.split('#')[0].strip() for x in text.splitlines()]
+    fields = [tuple(p.strip() for p in x.split(':', 1)) for x in lines if ':' in x]
+    faults = []
+    maps = [v for k, v in fields if k.lower() == 'sitemap']
+    if sorted(maps) != sorted(SITEMAPS):
+        faults.append(f'sitemaps are {maps}, not {SITEMAPS}')
+    if ('User-agent', '*') not in fields:
+        faults.append('no "User-agent: *"')
+    if any(k.lower() == 'disallow' and v for k, v in fields):
+        faults.append('something is disallowed')
+    return faults
+
+
+def check_leaks(text):
+    faults = [f'names {w}' for w in BANNED_WORDS if w in text.lower()]
+    for host in sorted({h.lower() for h in re.findall(r'(?:https?:|wss?:)?//([A-Za-z0-9.-]+)', text)}):
+        if host not in HOSTS:
+            faults.append(f'names the host {host}, which is not in HOSTS')
+    return faults
+
+
+def check_files(read):
+    """Faults as 'file: fault', and the addresses to try live."""
+    text = {name: read(name) for name in FILES}
+    sitemap, locs = check_sitemap(text['sitemap.xml'])
+    lost, links = check_404(text['404.html'])
+    found = {'sitemap.xml': sitemap, 'index.html': check_index(text['index.html']), '404.html': lost,
+             'robots.txt': check_robots(text['robots.txt'])}
+    faults = [f'{name}: {fault}' for name in FILES for fault in found[name] + check_leaks(text[name])]
+    return faults, list(dict.fromkeys(locs + links))
+
+
+def get(url, tries=3):
+    """Status, final address and body. A dropped connection or a 5xx is tried again."""
+    req = urllib.request.Request(url, headers={'User-Agent': 'root-site-check', 'Cache-Control': 'no-cache'})
+    for left in range(tries - 1, -1, -1):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, r.url, r.read()
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or not left:
+                return e.code, e.url, e.read()
+        except OSError as e:
+            if not left:
+                return 0, url, str(e).encode()
+        time.sleep(2)
+
+
+def check_live(urls):
+    faults = []
+    # The root answers 200 itself: its redirect to /log/ is in the page (meta refresh and script), which is index.html.
+    for path, name, want in (('', 'index.html', 200), ('404.html', '404.html', 200), ('robots.txt', 'robots.txt', 200),
+                             ('sitemap.xml', 'sitemap.xml', 200), ('no-such-page/at/all', '404.html', 404)):
+        status, _, body = get(SITE + path)
+        if status != want:
+            faults.append(f'{SITE}{path}: {status or body.decode()}, not {want}')
+        elif body != (ROOT / name).read_bytes():
+            faults.append(f'{SITE}{path}: not the same as {name} here (Pages may not have published yet)')
+    for url in urls:
+        status, final, body = get(url)
+        ok = status == 200 and final == url
+        print(f'  {status or "---"} {url}' + ('' if final == url else f' -> {final}'))
+        if status != 200:
+            faults.append(f'{url}: {status or body.decode()}')
+        elif not ok:
+            faults.append(f'{url}: redirects to {final}, link there instead')
+        else:
+            page = Page(body.decode('utf-8', 'replace'))
+            for a in page.all('link'):
+                if a.get('rel') == 'canonical' and urljoin(url, a.get('href') or '') != url:
+                    faults.append(f'{url}: its canonical address is {a.get("href")}')
+            if any((a.get('name') or '').lower() == 'robots' and 'noindex' in (a.get('content') or '').lower()
+                   for a in page.all('meta')):
+                faults.append(f'{url}: noindex')
+    return faults
+
+
+def main():
+    p = argparse.ArgumentParser(description='Check the root site of h0bb3.github.io.')
+    p.add_argument('--live', action='store_true', help='also check the published site over HTTPS')
+    live = p.parse_args().live
+    faults, urls = check_files(lambda name: (ROOT / name).read_text(encoding='utf-8'))
+    if live:
+        faults += check_live(urls)
+    for fault in faults:
+        print('FAULT', fault)
+    print(f'{len(faults)} faults' if faults else f'ok: {len(FILES)} files, {len(urls)} addresses' + (' live' if live else ''))
+    return 1 if faults else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

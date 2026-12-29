@@ -9,12 +9,12 @@
 <style>
 :root{color-scheme:dark}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1a1b26;color:#a9b1d6;font:15px/1.7 "JetBrains Mono","Cascadia Code",Consolas,Menlo,monospace}
-main{padding:2rem;max-width:36rem}
-.ps{color:#bb9af7}.err{color:#f7768e}.dim{color:#565f89}
+main{padding:2rem;max-width:36rem;overflow-wrap:anywhere}
+.ps{color:#bb9af7}.err{color:#f7768e}.dim{color:#8f96c0}
 h1{font-size:clamp(2.4rem,8vw,4rem);margin:.2em 0;color:#c0caf5;letter-spacing:-.03em}
 h1 span{background:linear-gradient(90deg,#7aa2f7,#bb9af7);-webkit-background-clip:text;background-clip:text;color:transparent}
 a{color:#7aa2f7;text-decoration:none;border-bottom:1px solid #7aa2f744}a:hover{border-color:#7aa2f7}
-ul{list-style:none;padding:0;margin:1.2em 0 0}li::before{content:"→ ";color:#565f89}
+ul{list-style:none;padding:0;margin:1.2em 0 0}li{padding-left:2ch;text-indent:-2ch}li::before{content:"→ ";color:#565f89}
 .cur{display:inline-block;width:.6em;height:1.1em;background:#7aa2f7;vertical-align:-.15em;animation:b 1.1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style>
 <script>window.goatcounter = { path: function (p) { return '/404' + p; } };</script>
@@ -28,12 +28,22 @@ ul{list-style:none;padding:0;margin:1.2em 0 0}li::before{content:"→ ";color:#5
 <p class="dim">Nothing lives here. Maybe one of these:</p>
 <ul>
 <li><a href="/log/">h0bb3's log</a> <span class="dim">· notes from the terminal</span></li>
+<li><a href="https://corecad.vibedit.app/">CoreCAD</a> <span class="dim">· CAD in the browser</span></li>
+<li><a href="https://dust.vibedit.app/">Dust Protocol</a> <span class="dim">· driving game</span></li>
 <li><a href="/butterfly-garden/">Butterfly Meadow</a> <span class="dim">· WebGPU</span></li>
+<li><a href="/armada/fleet/">Armada Fleet</a> <span class="dim">· deck builder</span></li>
+<li><a href="/avatar-studio/">Avatar Studio</a> <span class="dim">· 3D heads</span></li>
+<li><a href="/boardlab/">BoardLab</a> <span class="dim">· PCB design</span></li>
+<li><a href="/wreckwright/">Wreckwright</a> <span class="dim">· ship-welding game</span></li>
+<li><a href="/twtpb/">T.W.T.P.B.</a> <span class="dim">· bullet hell shooter</span></li>
 <li><a href="/noatun/">Noatun: Sunken Gardens</a> <span class="dim">· VR</span></li>
-<li><a href="/corecad/">CoreCAD</a> <span class="dim">· CAD in the browser</span></li>
 <li><a href="/image-forge/">Image Forge</a> <span class="dim">· tool</span></li>
 </ul>
 </main>
-<script>document.getElementById('p').textContent = decodeURIComponent(location.pathname)</script>
+<script>
+let path = location.pathname;
+try { path = decodeURIComponent(path); } catch (e) {} // a malformed % escape: show it as it came
+document.getElementById('p').textContent = path;
+</script>
 </body>
 </html>
